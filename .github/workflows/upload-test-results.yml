@@ -1,0 +1,35 @@
+name: Upload test results
+
+# PoC mirror of trinodb/trino .github/workflows/upload-test-results.yml (vulnerable snapshot).
+# Trigger: workflow_run completed. The attacker-controllable branch name of the completed
+# run (github.event.workflow_run.head_branch) is interpolated unsanitized into a bash run
+# step (jq --argjson JSON string), mirroring lines 49-101 of the original file.
+# S3/AWS upload replaced with a local no-op; the injection point is preserved verbatim.
+
+on:
+  workflow_run:
+    workflows: ["ci"]
+    types:
+      - completed
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -euo pipefail {0}
+
+jobs:
+  upload-to-s3:
+    if: github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Upload test results to S3
+        run: |
+          # Simulated surefire result file (no artifact download / no S3 in this mirror)
+          echo '{"testsuite":{"testcase":[{"name":"example","classname":"c"}]}}' > surefire.ndjson
+
+          # VULNERABLE PATTERN (verbatim from upstream line 95): head_branch is
+          # interpolated by the Actions expression engine directly into the shell
+          # script body inside a single-quoted jq --argjson JSON string.
+          jq -c \
+            --argjson addObj '{"branch":"${{ github.event.workflow_run.head_branch }}","git_sha":"${{ github.event.workflow_run.head_sha }}","workflow_name":"${{ github.event.workflow.name }}","workflow_run":"${{ github.event.workflow_run.id }}","workflow_conclusion":"${{ github.event.workflow_run.conclusion }}","workflow_run_attempt":"${{ github.event.workflow_run.run_attempt }}"}' \
+            '. + $addObj' surefire.ndjson > result.ndjson
+          cat result.ndjson
